@@ -1,4 +1,5 @@
 # All secrets come from `.env` (copy `.env.example`); nothing sensitive is hardcoded here.
+# Host ports can be changed in `.env` (POSTGRES_PORT, BACKEND_PORT, MCP_PORT, UI_PORT) if they are already in use.
 x-app: &app
   build:
     context: .
@@ -18,7 +19,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (see .env.example)}
       POSTGRES_DB: ${POSTGRES_DB:-resolveai}
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -43,7 +44,7 @@ services:
       <<: *app-env
       CORS_ORIGINS: http://localhost:8501,http://127.0.0.1:8501
     ports:
-      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
     depends_on:
       seed:
         condition: service_completed_successfully
@@ -62,7 +63,7 @@ services:
       MCP_SERVER_HOST: 0.0.0.0
       MCP_SERVER_PORT: "8001"
     ports:
-      - "127.0.0.1:8001:8001"
+      - "127.0.0.1:${MCP_PORT:-8001}:8001"
     depends_on:
       seed:
         condition: service_completed_successfully
@@ -79,7 +80,7 @@ services:
       BACKEND_URL: http://backend:8000
       API_KEY: ${API_KEY:-}
     ports:
-      - "127.0.0.1:8501:8501"
+      - "127.0.0.1:${UI_PORT:-8501}:8501"
     depends_on:
       backend:
         condition: service_healthy
