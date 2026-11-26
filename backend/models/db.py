@@ -1,30 +1,55 @@
 """SQLAlchemy models and engine setup.
 
-PostgreSQL + pgvector is used when DATABASE_URL points at a reachable server; otherwise the app
-uses (or falls back to) a local SQLite file so the project can be explored without Docker.
+Without DATABASE_URL the app uses a local SQLite file, so it can be explored without Docker. When
+DATABASE_URL points at PostgreSQL (+ pgvector) the app connects to it and fails fast with a clear
+error if it cannot: silently falling back would give every process its own empty database.
 """
 
+import time
+
 from sqlalchemy import JSON, Column, DateTime, Integer, String, Text, create_engine, text
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 from backend.core.config import settings
 from backend.core.logger import logger
 
-SQLITE_URL = "sqlite:///./resolveai_local.db"
+
+def normalise_database_url(url: str) -> str:
+    """Use the psycopg (v3) driver for plain PostgreSQL URLs.
+
+    SQLAlchemy picks a default driver for ``postgresql://`` that differs between versions (psycopg2 in 2.0,
+    psycopg in 2.1); naming it explicitly keeps the URL working with the dependency we actually install.
+    """
+    for prefix in ("postgresql://", "postgres://"):
+        if url.startswith(prefix):
+            return "postgresql+psycopg://" + url[len(prefix):]
+    return url
 
 
-def get_engine() -> Engine:
-    try:
-        url = settings.database_url
-        engine = create_engine(url, connect_args={"check_same_thread": False}) if url.startswith("sqlite") else create_engine(url, pool_pre_ping=True)
-        with engine.connect() as conn:
-            conn.execute(text("SELECT 1;"))
-        logger.info("Connected to database: %s", engine.url.render_as_string(hide_password=True))
-        return engine
-    except Exception as exc:  # noqa: BLE001 - any connection failure triggers the fallback
-        logger.warning("Primary database unavailable (%s). Falling back to local SQLite.", type(exc).__name__)
-        return create_engine(SQLITE_URL, connect_args={"check_same_thread": False})
+def get_engine(retries: int = 5, delay: float = 2.0) -> Engine:
+    url = normalise_database_url(settings.database_url)
+    if url.startswith("sqlite"):
+        return create_engine(url, connect_args={"check_same_thread": False})
+
+    engine = create_engine(url, pool_pre_ping=True, connect_args={"connect_timeout": 5})
+    safe_url = make_url(url).render_as_string(hide_password=True)
+    for attempt in range(1, retries + 1):
+        try:
+            with engine.connect() as conn:
+                conn.execute(text("SELECT 1;"))
+            logger.info("Connected to database: %s", safe_url)
+            return engine
+        except Exception as exc:  # noqa: BLE001 - retried, then re-raised with context
+            if attempt == retries:
+                reason = str(getattr(exc, "orig", exc)).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__
+                raise RuntimeError(
+                    f"Cannot connect to the database at {safe_url} ({type(exc).__name__}: {reason}). "
+                    "Check DATABASE_URL, or unset it to use the local SQLite database."
+                ) from exc
+            logger.warning("Database not reachable yet (attempt %d/%d), retrying in %.0fs...", attempt, retries, delay)
+            time.sleep(delay)
+    raise AssertionError("unreachable")
 
 
 engine = get_engine()

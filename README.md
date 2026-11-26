@@ -69,7 +69,10 @@ cp .env.example .env        # then edit .env: set POSTGRES_PASSWORD (required), 
 docker compose up --build
 ```
 
-A one-shot `seed` service generates the dataset and seeds the database, then the services start:
+A one-shot `seed` service generates the dataset and seeds the database, then the services start.
+If a port is already used on your machine, change `BACKEND_PORT` / `UI_PORT` / `MCP_PORT` / `POSTGRES_PORT` in `.env`.
+PostgreSQL applies `POSTGRES_USER`/`POSTGRES_PASSWORD` only when its volume is first created; after changing them, run
+`docker compose down -v` once to recreate it.
 UI <http://localhost:8501> · API docs <http://localhost:8000/docs> · MCP <http://localhost:8001/mcp>.
 
 ### Local (no Docker, SQLite fallback)
@@ -159,7 +162,6 @@ docs/           architecture decision record
   swapping in a neural embedding model only requires implementing `HashingEmbedder.embed`.
 - Agents do not call the MCP server over the wire; they share the same Python data layer. The MCP server exists for external clients.
 - Actions are advisory: the planner flags production-changing steps as requiring human approval, but there is no approval workflow.
-- Tested end-to-end on the SQLite path; the PostgreSQL + pgvector path is exercised through Docker Compose.
 
 ## License
 
